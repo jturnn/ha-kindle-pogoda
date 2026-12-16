@@ -288,6 +288,7 @@ def _middle(d, cur, today, night):
         lo, hi = today.get("templow"), today.get("temperature")
         if t is not None and lo is not None and hi is not None:
             frac = 0.5 if hi <= lo else max(0.0, min(1.0, (t - lo) / (hi - lo)))
+            frac = 0.1 + 0.8 * frac  # kropka nie wchodzi na podpisy pod końcami łuku
             ang = math.radians(180 + 180 * frac)
             rm = (ro + ri) / 2
             px, py = ax + rm * math.cos(ang), ay + rm * math.sin(ang)
