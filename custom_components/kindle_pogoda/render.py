@@ -1,4 +1,4 @@
-"""Rysowanie ekranu pogody dla Kindle (Pillow, bez zależności od Home Assistant)."""
+"""Rysowanie ekranu pogody dla Kindle, styl Bauhaus (Pillow, bez zależności od Home Assistant)."""
 from __future__ import annotations
 
 import io
@@ -11,34 +11,32 @@ from PIL import Image, ImageDraw, ImageFont
 W, H = 1448, 1072
 M = 60
 
-BLACK, DARK, MID, LIGHT, NIGHT, WHITE = 0, 68, 119, 187, 225, 255
+BLACK, DARK, GRAY, WHITE = 0, 68, 221, 255
 
-FONT_DIR = Path(__file__).parent / "fonts"
-SERIF = FONT_DIR / "SourceSerif4[opsz,wght].ttf"
+FONT_FILE = Path(__file__).parent / "fonts" / "Jost[wght].ttf"
 _FONTS: dict = {}
 
 DNI = ["poniedziałek", "wtorek", "środa", "czwartek", "piątek", "sobota", "niedziela"]
 MIESIACE = ["stycznia", "lutego", "marca", "kwietnia", "maja", "czerwca", "lipca",
             "sierpnia", "września", "października", "listopada", "grudnia"]
+OPIS = {
+    "sunny": "bezchmurnie", "clear-night": "bezchmurna noc", "partlycloudy": "częściowo słonecznie",
+    "cloudy": "pochmurno", "rainy": "deszcz", "pouring": "ulewa", "snowy": "śnieg",
+    "snowy-rainy": "deszcz ze śniegiem", "hail": "grad", "lightning": "burza",
+    "lightning-rainy": "burza z deszczem", "fog": "mgła", "windy": "wietrznie",
+    "windy-variant": "wietrznie", "exceptional": "uwaga, zjawiska",
+}
 
 
-def serif(size: int, weight: int = 700, opsz: int | None = None) -> ImageFont.FreeTypeFont:
-    key = ("serif", size, weight, opsz)
+def font(size: int, weight: int = 400) -> ImageFont.FreeTypeFont:
+    key = (size, weight)
     if key not in _FONTS:
-        f = ImageFont.truetype(str(SERIF), size)
+        f = ImageFont.truetype(str(FONT_FILE), size)
         try:
-            # kolejność osi w pliku: Weight, Optical Size
-            f.set_variation_by_axes([weight, opsz or max(8, min(60, size // 2))])
+            f.set_variation_by_axes([weight])
         except Exception:  # FreeType bez obsługi czcionek zmiennych
             pass
         _FONTS[key] = f
-    return _FONTS[key]
-
-
-def sans(size: int, bold: bool = False) -> ImageFont.FreeTypeFont:
-    key = ("sans", size, bold)
-    if key not in _FONTS:
-        _FONTS[key] = ImageFont.truetype(str(FONT_DIR / ("Lato-Bold.ttf" if bold else "Lato-Regular.ttf")), size)
     return _FONTS[key]
 
 
@@ -66,14 +64,12 @@ def t_int(v: float | None) -> str:
 
 
 def fmt_mm(v: float) -> str:
-    if v >= 10:
-        return f"{v:.0f}"
-    if abs(v - round(v)) < 0.05:
+    if v >= 10 or abs(v - round(v)) < 0.05:
         return f"{v:.0f}"
     return f"{v:.1f}".replace(".", ",")
 
 
-def sun_times(day: date, lat: float, lon: float, tz) -> tuple[datetime | None, datetime | None]:
+def sun_times(day: date, lat: float, lon: float, tz):
     """Wschód i zachód słońca (algorytm NOAA, dokładność ~1 min)."""
     n = day.timetuple().tm_yday
     g = 2 * math.pi / 365 * (n - 1)
@@ -84,7 +80,7 @@ def sun_times(day: date, lat: float, lon: float, tz) -> tuple[datetime | None, d
     la = math.radians(lat)
     cos_ha = (math.cos(math.radians(90.833)) / (math.cos(la) * math.cos(decl))
               - math.tan(la) * math.tan(decl))
-    if cos_ha > 1 or cos_ha < -1:
+    if not -1 <= cos_ha <= 1:
         return None, None
     ha = math.degrees(math.acos(cos_ha))
     base = datetime(day.year, day.month, day.day, tzinfo=timezone.utc)
@@ -93,312 +89,319 @@ def sun_times(day: date, lat: float, lon: float, tz) -> tuple[datetime | None, d
     return rise.astimezone(tz), sett.astimezone(tz)
 
 
+def is_night(now: datetime, lat, lon, tz) -> bool:
+    if lat is None or lon is None:
+        return now.hour < 7 or now.hour >= 17
+    rise, sett = sun_times(now.date(), lat, lon, tz)
+    if rise is None:
+        return False
+    return not (rise <= now <= sett)
+
+
 # ---------- prymitywy ----------
 
-def dotted_line(d, pts, r=2.6, spacing=11, fill=BLACK):
-    acc = 0.0
+def dashed_line(d, pts, width=3, fill=BLACK, dash=14, gap=9):
+    on, left = True, dash
     for (x1, y1), (x2, y2) in zip(pts, pts[1:]):
         seg = math.hypot(x2 - x1, y2 - y1)
-        pos = acc
-        while pos <= seg:
-            x = x1 + (x2 - x1) * pos / seg
-            y = y1 + (y2 - y1) * pos / seg
-            d.ellipse([x - r, y - r, x + r, y + r], fill=fill)
-            pos += spacing
-        acc = pos - seg
+        pos = 0.0
+        while pos < seg:
+            step = min(left, seg - pos)
+            if on:
+                a, b = pos / seg, (pos + step) / seg
+                d.line([(x1 + (x2 - x1) * a, y1 + (y2 - y1) * a),
+                        (x1 + (x2 - x1) * b, y1 + (y2 - y1) * b)], fill=fill, width=width)
+            pos += step
+            left -= step
+            if left <= 0:
+                on = not on
+                left = dash if on else gap
 
 
-def arrow(d, cx, cy, length, angle_deg, width=5, fill=BLACK):
-    """Strzałka o środku (cx, cy) skierowana w stronę angle_deg (0 = góra, zgodnie z zegarem)."""
-    a = math.radians(angle_deg)
-    dx, dy = math.sin(a), -math.cos(a)
-    x1, y1 = cx - dx * length / 2, cy - dy * length / 2
-    x2, y2 = cx + dx * length / 2, cy + dy * length / 2
-    d.line([(x1, y1), (x2, y2)], fill=fill, width=width)
-    head = length * 0.42
-    for side in (-1, 1):
-        b = a + math.pi + side * math.radians(32)
-        d.line([(x2, y2), (x2 + math.sin(b) * head, y2 - math.cos(b) * head)], fill=fill, width=width)
-    d.ellipse([x2 - width / 2, y2 - width / 2, x2 + width / 2, y2 + width / 2], fill=fill)
+def rot(points, cx, cy, ang):
+    c, s = math.cos(ang), math.sin(ang)
+    return [(cx + x * c - y * s, cy + x * s + y * c) for x, y in points]
 
 
-def text_w(d, txt, f):
-    return d.textlength(txt, font=f)
+def wind_arrow(d, cx, cy, size, angle_deg):
+    """Pełna strzałka (grot + krótki ogon) skierowana w stronę angle_deg (0 = góra)."""
+    s = size
+    shape = [(0, -s * 0.5), (s * 0.36, s * 0.22), (s * 0.08, s * 0.08), (s * 0.08, s * 0.5),
+             (-s * 0.08, s * 0.5), (-s * 0.08, s * 0.08), (-s * 0.36, s * 0.22)]
+    d.polygon(rot(shape, cx, cy, math.radians(angle_deg)), fill=BLACK)
 
 
-# ---------- ikony ----------
+# ---------- ikony (pełne, czarne) ----------
 
-def _cloud(d, cx, cy, s, w, stripes=True):
-    """Chmura z konturem i poziomymi kreskami w dolnej części (styl z projektu)."""
-    circles = [(cx - s * 0.27, cy + s * 0.04, s * 0.17),
-               (cx - s * 0.03, cy - s * 0.09, s * 0.25),
-               (cx + s * 0.25, cy + s * 0.04, s * 0.17)]
-    body = (cx - s * 0.27, cy + s * 0.04, cx + s * 0.25, cy + s * 0.21)
-    mask = Image.new("L", d.im.size, 0)
-    md = ImageDraw.Draw(mask)
+def _cloud_shapes(cx, cy, s, grow=0.0):
+    circles = [(cx - s * 0.22, cy + s * 0.05, s * 0.19 + grow),
+               (cx + s * 0.02, cy - s * 0.08, s * 0.25 + grow),
+               (cx + s * 0.24, cy + s * 0.07, s * 0.17 + grow)]
+    rect = (cx - s * 0.22, cy + s * 0.02 - grow, cx + s * 0.24, cy + s * 0.24 + grow)
+    return circles, rect
+
+
+def _cloud(d, cx, cy, s, gap=0.0, fill=BLACK):
+    if gap:
+        circles, rect = _cloud_shapes(cx, cy, s, gap)
+        for x, y, r in circles:
+            d.ellipse([x - r, y - r, x + r, y + r], fill=WHITE)
+        d.rectangle(rect, fill=WHITE)
+    circles, rect = _cloud_shapes(cx, cy, s)
     for x, y, r in circles:
-        md.ellipse([x - r, y - r, x + r, y + r], fill=255)
-    md.rounded_rectangle([body[0] - s * 0.17, body[1], body[2] + s * 0.17, body[3]], radius=s * 0.17, fill=255)
-    # kontur: maska powiększona minus maska
-    from PIL import ImageFilter
-    grown = mask.filter(ImageFilter.MaxFilter(2 * w + 1))
-    img = d._image
-    img.paste(BLACK, (0, 0), grown)
-    img.paste(WHITE, (0, 0), mask)
-    if stripes:
-        y = cy + s * 0.04
-        step = s * 0.06
-        k = 0
-        while y < body[3] - step * 0.3:
-            x_left = cx - s * (0.36 - 0.05 * (k % 2))
-            x_right = cx + s * (0.40 - 0.02 * k)
-            if k == 0:
-                x_left = cx + s * 0.05
-            elif k == 1:
-                x_left = cx - s * 0.20
-            line = Image.new("L", img.size, 0)
-            ImageDraw.Draw(line).line([(x_left, y), (x_right, y)], fill=255, width=max(2, w - 1))
-            # kreski tylko wewnątrz chmury
-            from PIL import ImageChops
-            line = ImageChops.multiply(line, mask)
-            img.paste(BLACK, (0, 0), line)
-            y += step
-            k += 1
+        d.ellipse([x - r, y - r, x + r, y + r], fill=fill)
+    d.rectangle(rect, fill=fill)
 
 
-def _sun(d, cx, cy, s, w):
-    r = s * 0.17
-    d.ellipse([cx - r, cy - r, cx + r, cy + r], outline=BLACK, width=w)
+def _sun(d, cx, cy, s):
+    r = s * 0.22
+    d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=BLACK)
     for i in range(8):
         a = math.radians(i * 45)
-        d.line([(cx + math.cos(a) * r * 1.55, cy + math.sin(a) * r * 1.55),
-                (cx + math.cos(a) * r * 2.15, cy + math.sin(a) * r * 2.15)], fill=BLACK, width=w)
+        tri = [(0, -s * 0.45), (s * 0.065, -s * 0.33), (-s * 0.065, -s * 0.33)]
+        d.polygon(rot(tri, cx, cy, a), fill=BLACK)
 
 
-def _moon(d, cx, cy, s, w):
-    r = s * 0.27
+def _moon(d, cx, cy, s, bg=WHITE):
+    r = s * 0.34
     d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=BLACK)
-    o = r * 0.55
-    r2 = r * 0.95
-    d.ellipse([cx - r2 + o, cy - r2 - o * 0.6, cx + r2 + o, cy + r2 - o * 0.6], fill=WHITE)
+    o = r * 0.42
+    r2 = r * 0.92
+    d.ellipse([cx - r2 + o, cy - r2 - o * 0.35, cx + r2 + o, cy + r2 - o * 0.35], fill=bg)
 
 
-def _flake(d, x, y, r, w):
-    for a in (0, 60, 120):
+def _rain_bars(d, cx, top, s, n=3):
+    w, h, skew = s * 0.085, s * 0.2, s * 0.07
+    span = s * 0.5
+    for i in range(n):
+        x = cx - span / 2 + i * span / (n - 1)
+        d.polygon([(x + skew, top), (x + skew + w, top), (x + w, top + h), (x, top + h)], fill=BLACK)
+
+
+def _asterisk(d, x, y, r, w):
+    for a in (90, 30, 150):
         t = math.radians(a)
         d.line([(x - math.cos(t) * r, y - math.sin(t) * r), (x + math.cos(t) * r, y + math.sin(t) * r)],
                fill=BLACK, width=w)
 
 
-def _bolt(d, x, y, s):
-    pts = [(x + s * 0.05, y - s * 0.1), (x - s * 0.12, y + s * 0.18), (x, y + s * 0.18),
-           (x - s * 0.08, y + s * 0.42), (x + s * 0.16, y + s * 0.08), (x + s * 0.03, y + s * 0.08),
-           (x + s * 0.12, y - s * 0.1)]
-    d.polygon(pts, fill=BLACK)
+def _bolt(d, x, y, s, gap):
+    pts = [(0.06, -0.02), (-0.13, 0.26), (0.0, 0.26), (-0.1, 0.5), (0.17, 0.16), (0.04, 0.16), (0.15, -0.02)]
+    poly = [(x + px * s, y + py * s) for px, py in pts]
+    d.line(poly + [poly[0]], fill=WHITE, width=int(gap * 2), joint="curve")
+    d.polygon(poly, fill=BLACK)
 
 
-def draw_icon(d: ImageDraw.ImageDraw, cond: str | None, cx: float, cy: float, s: float):
-    w = max(3, int(s / 24))
+def draw_icon(d, cond: str | None, cx: float, cy: float, s: float, night: bool = False):
     cond = cond or "cloudy"
-    up = s * 0.10
+    gap = max(3.0, s * 0.035)
     if cond == "sunny":
-        _sun(d, cx, cy, s, w)
+        _sun(d, cx, cy, s)
     elif cond == "clear-night":
-        _moon(d, cx, cy, s, w)
+        _moon(d, cx, cy, s)
     elif cond == "partlycloudy":
-        _sun(d, cx + s * 0.18, cy - s * 0.12, s * 0.8, w)
-        _cloud(d, cx - s * 0.06, cy + s * 0.08, s * 0.82, w)
-    elif cond in ("cloudy", "exceptional"):
-        _cloud(d, cx, cy, s, w)
-        if cond == "exceptional":
-            d.text((cx, cy), "!", font=sans(int(s * 0.3), True), fill=BLACK, anchor="mm")
+        if night:
+            _moon(d, cx + s * 0.18, cy - s * 0.15, s * 0.7)
+        else:
+            _sun(d, cx + s * 0.17, cy - s * 0.14, s * 0.72)
+        _cloud(d, cx - s * 0.07, cy + s * 0.07, s * 0.85, gap=gap)
     elif cond == "fog":
-        _cloud(d, cx, cy - up, s * 0.9, w, stripes=False)
-        for i, k in enumerate((0.25, 0.36)):
-            d.line([(cx - s * 0.34 + i * s * 0.08, cy + s * k), (cx + s * 0.34 - i * s * 0.08, cy + s * k)],
-                   fill=BLACK, width=w)
-    elif cond in ("rainy", "pouring", "lightning-rainy", "snowy-rainy", "hail"):
-        _cloud(d, cx, cy - up, s, w)
-        n = 4 if cond == "pouring" else 3
-        for i in range(n):
-            x = cx - s * 0.2 + i * s * (0.4 / (n - 1))
-            y = cy + s * 0.22
-            if cond == "hail":
-                r = s * 0.035
-                d.ellipse([x - r, y + s * 0.05 - r, x + r, y + s * 0.05 + r], fill=BLACK)
-            elif cond == "snowy-rainy" and i % 2:
-                _flake(d, x, y + s * 0.07, s * 0.06, max(2, w - 1))
-            else:
-                d.line([(x + s * 0.035, y), (x - s * 0.03, y + s * 0.13)], fill=BLACK, width=w)
-        if cond == "lightning-rainy":
-            _bolt(d, cx + s * 0.05, cy + s * 0.18, s * 0.5)
-    elif cond == "snowy":
-        _cloud(d, cx, cy - up, s, w)
-        for i in range(3):
-            _flake(d, cx - s * 0.2 + i * s * 0.2, cy + s * 0.3, s * 0.07, max(2, w - 1))
-    elif cond == "lightning":
-        _cloud(d, cx, cy - up, s, w)
-        _bolt(d, cx, cy + s * 0.18, s * 0.6)
+        bh = s * 0.085
+        for i, (x0, x1) in enumerate(((-0.22, 0.4), (-0.4, 0.22), (-0.22, 0.4), (-0.4, 0.22))):
+            y = cy - s * 0.3 + i * s * 0.2
+            d.rectangle([cx + x0 * s, y, cx + x1 * s, y + bh], fill=BLACK)
     elif cond in ("windy", "windy-variant"):
-        for k, ln in ((-0.15, 0.6), (0.0, 0.75), (0.15, 0.5)):
-            y = cy + s * k
-            x0 = cx - s * 0.38
-            d.line([(x0, y), (x0 + s * ln, y)], fill=BLACK, width=w)
-            r = s * 0.07
-            d.arc([x0 + s * ln - r, y - 2 * r, x0 + s * ln + r, y], 270, 180, fill=BLACK, width=w)
+        bh = s * 0.075
+        for i, ln in enumerate((0.7, 0.85, 0.55)):
+            y = cy - s * 0.2 + i * s * 0.2
+            d.rounded_rectangle([cx - s * 0.42, y, cx - s * 0.42 + s * ln, y + bh], radius=bh / 2, fill=BLACK)
     else:
-        _cloud(d, cx, cy, s, w)
-
-
-def _drop(d, cx, cy, s, w):
-    r = s * 0.32
-    top = (cx, cy - s * 0.5)
-    d.arc([cx - r, cy - r + s * 0.12, cx + r, cy + r + s * 0.12], -30, 210, fill=BLACK, width=w)
-    a1 = math.radians(-30)
-    a2 = math.radians(210)
-    p1 = (cx + r * math.cos(a1), cy + s * 0.12 + r * math.sin(a1))
-    p2 = (cx + r * math.cos(a2), cy + s * 0.12 + r * math.sin(a2))
-    d.line([p1, top], fill=BLACK, width=w)
-    d.line([p2, top], fill=BLACK, width=w)
+        lifted = cond != "cloudy" and cond != "exceptional"
+        ccy = cy - s * 0.12 if lifted else cy
+        _cloud(d, cx, ccy, s)
+        below = ccy + s * 0.3
+        if cond in ("rainy", "pouring"):
+            _rain_bars(d, cx, below, s, 4 if cond == "pouring" else 3)
+        elif cond == "snowy":
+            for i in range(3):
+                _asterisk(d, cx - s * 0.22 + i * s * 0.22, below + s * 0.1 + (i % 2) * s * 0.04,
+                          s * 0.07, max(3, int(s * 0.04)))
+        elif cond == "snowy-rainy":
+            _rain_bars(d, cx, below, s, 3)
+            d.rectangle([cx - s * 0.05, below - 2, cx + s * 0.12, below + s * 0.22], fill=WHITE)
+            _asterisk(d, cx + s * 0.03, below + s * 0.1, s * 0.075, max(3, int(s * 0.04)))
+        elif cond == "hail":
+            for i in range(3):
+                r = s * 0.05
+                x = cx - s * 0.2 + i * s * 0.2
+                d.ellipse([x - r, below + s * 0.08 - r, x + r, below + s * 0.08 + r], fill=BLACK)
+        elif cond in ("lightning", "lightning-rainy"):
+            _bolt(d, cx + s * 0.02, ccy + s * 0.1, s, gap)
+            if cond == "lightning-rainy":
+                _rain_bars(d, cx - s * 0.24, below, s * 0.45, 2)
+        elif cond == "exceptional":
+            d.text((cx, cy + s * 0.07), "!", font=font(int(s * 0.32), 700), fill=WHITE, anchor="mm")
 
 
 # ---------- sekcje ----------
 
-def _header(d, now: datetime):
-    d.text((M, 40), f"{DNI[now.weekday()]}, {now.day} {MIESIACE[now.month - 1]}",
-           font=serif(54, 700, 36), fill=BLACK, anchor="lt")
-    d.text((W - M, 56), f"stan z {now:%H:%M}", font=sans(30), fill=DARK, anchor="rt")
-
-
-def _top(d, cur: dict, today: dict | None):
-    # duża temperatura
-    t = cur.get("temperature")
-    big = serif(330, 700, 60)
+def _big_temp(d, t):
+    box = (M, 44, 500, 468)
+    d.rectangle(box, fill=BLACK)
     txt = t_int(t)
-    d.text((M - 8, 410), txt, font=big, fill=BLACK, anchor="ls")
-    bx = d.textbbox((M - 8, 410), txt, font=big, anchor="ls")
-    deg = serif(250, 400, 60)
-    db = d.textbbox((0, 0), "°", font=deg, anchor="lt")
-    d.text((bx[2] + 14 - db[0], bx[1] - db[1]), "°", font=deg, fill=BLACK, anchor="lt")
+    for size in range(380, 120, -10):
+        f = font(size, 600)
+        fd = font(int(size * 0.62), 600)
+        bb = d.textbbox((0, 0), txt, font=f, anchor="ls")
+        db = d.textbbox((0, 0), "°", font=fd, anchor="ls")
+        total = (bb[2] - bb[0]) + (db[2] - db[0]) + 6
+        if total <= (box[2] - box[0]) - 50:
+            break
+    x = (box[0] + box[2]) / 2 - total / 2 - bb[0]
+    y = (box[1] + box[3]) / 2 - (bb[1] + bb[3]) / 2
+    d.text((x, y), txt, font=f, fill=WHITE, anchor="ls")
+    digit_top = y + bb[1]
+    d.text((x + bb[2] + 6 - db[0], digit_top - db[1]), "°", font=fd, fill=WHITE, anchor="ls")
 
-    # ikona
-    draw_icon(d, cur.get("condition"), 560, 245, 230)
 
-    # łuk dnia
+def _header(d, now):
+    x0 = 540
+    d.text((x0, 104), f"{DNI[now.weekday()]} {now.day} {MIESIACE[now.month - 1]}",
+           font=font(82, 600), fill=BLACK, anchor="ls")
+    d.text((W - M, 100), f"{now:%H:%M}", font=font(32), fill=BLACK, anchor="rs")
+    d.rectangle([x0, 132, W - M, 146], fill=BLACK)
+
+
+def _middle(d, cur, today, night):
+    cond = cur.get("condition")
+    draw_icon(d, cond, 668, 300, 260, night=night)
+    opis = OPIS.get(cond or "", cond or "")
+    if cond == "partlycloudy" and night:
+        opis = "częściowo pochmurno"
+    d.text((540, 455), opis, font=font(40, 500), fill=BLACK, anchor="ls")
+
+    t = cur.get("temperature")
     if today:
-        ax, ay, r = 855, 270, 108
+        ax, ay, ro, ri = 1000, 392, 137, 90
+        d.pieslice([ax - ro, ay - ro, ax + ro, ay + ro], 180, 360, fill=BLACK)
+        d.pieslice([ax - ri, ay - ri, ax + ri, ay + ri], 180, 360, fill=WHITE)
         lo, hi = today.get("templow"), today.get("temperature")
-        start, end = 125, 415  # stopnie PIL (0 = prawo, zgodnie z zegarem); otwarcie u dołu
-        d.arc([ax - r, ay - r, ax + r, ay + r], start, end, fill=BLACK, width=11)
-        if t is not None and lo is not None and hi is not None and hi > lo:
-            frac = max(0.0, min(1.0, (t - lo) / (hi - lo)))
-            ang = math.radians(start + (end - start) * frac)
-            px, py = ax + r * math.cos(ang), ay + r * math.sin(ang)
-            d.ellipse([px - 17, py - 17, px + 17, py + 17], fill=BLACK)
-            d.ellipse([px - 9, py - 9, px + 9, py + 9], fill=BLACK)
-        _drop(d, ax, ay - 38, 50, 4)
+        if t is not None and lo is not None and hi is not None:
+            frac = 0.5 if hi <= lo else max(0.0, min(1.0, (t - lo) / (hi - lo)))
+            ang = math.radians(180 + 180 * frac)
+            rm = (ro + ri) / 2
+            px, py = ax + rm * math.cos(ang), ay + rm * math.sin(ang)
+            d.ellipse([px - 32, py - 32, px + 32, py + 32], fill=WHITE)
+            d.ellipse([px - 22, py - 22, px + 22, py + 22], fill=BLACK)
         p = today.get("precipitation") or 0.0
-        d.text((ax, ay + 18), f"{fmt_mm(p)} mm", font=sans(36), fill=BLACK, anchor="mm")
-        d.text((ax - r + 4, ay + r + 22), f"{t_int(lo)}°", font=serif(48, 400), fill=DARK, anchor="mm")
-        d.text((ax + r - 4, ay + r + 22), f"{t_int(hi)}°", font=serif(48, 700), fill=BLACK, anchor="mm")
+        d.text((ax, ay - 4), f"{fmt_mm(p)} mm", font=font(40, 500), fill=BLACK, anchor="ms")
+        d.text((ax - (ro + ri) / 2, 455), f"{t_int(lo)}°", font=font(52, 400), fill=BLACK, anchor="ms")
+        d.text((ax + (ro + ri) / 2, 455), f"{t_int(hi)}°", font=font(52, 700), fill=BLACK, anchor="ms")
 
-    # tabela po prawej
-    x0, x1 = 1035, W - M
-    rows = [150, 240, 330]
-    lab = sans(32)
+
+def _right(d, cur, today):
+    x = 1185
+    lab, val = font(29), font(64, 700)
+    t = cur.get("temperature")
     feels = cur.get("apparent_temperature")
     if feels is None and t is not None:
         feels = apparent_temperature(t, cur.get("humidity"), cur.get("wind_speed"))
-    # odczuwalna
-    d.text((x0, rows[0] + 34), "odczuwalna", font=lab, fill=DARK, anchor="lm")
-    d.text((x1, rows[0] + 34), f"{t_int(feels)}°", font=serif(54, 700), fill=BLACK, anchor="rm")
-    d.line([(x0, rows[0] + 78), (x1, rows[0] + 78)], fill=LIGHT, width=2)
-    # wiatr
-    d.text((x0, rows[1] + 34), "wiatr", font=lab, fill=DARK, anchor="lm")
+    d.text((x, 196), "odczuwalna", font=lab, fill=BLACK, anchor="ls")
+    d.text((x, 258), f"{t_int(feels)}°", font=val, fill=BLACK, anchor="ls")
+
+    d.text((x, 302), "wiatr km/h", font=lab, fill=BLACK, anchor="ls")
+    ws = t_int(cur.get("wind_speed"))
+    d.text((x, 360), ws, font=val, fill=BLACK, anchor="ls")
     bearing = cur.get("wind_bearing")
-    ax_ = x1 - 20
     if bearing is not None:
-        arrow(d, ax_, rows[1] + 34, 38, (bearing + 180) % 360, width=5)
-    unit_x = ax_ - 34
-    d.text((unit_x, rows[1] + 40), "km/h", font=sans(30), fill=BLACK, anchor="rm")
-    uw = text_w(d, "km/h", sans(30))
-    d.text((unit_x - uw - 12, rows[1] + 34), t_int(cur.get("wind_speed")), font=serif(54, 700),
-           fill=BLACK, anchor="rm")
-    d.line([(x0, rows[1] + 78), (x1, rows[1] + 78)], fill=LIGHT, width=2)
-    # UV
-    uv = cur.get("uv_index")
-    d.text((x0, rows[2] + 34), "UV", font=lab, fill=DARK, anchor="lm")
-    bars, bw, gap = 11, 11, 4
-    bx0 = x1 - bars * (bw + gap) + gap
-    uvv = 0 if uv is None else uv
-    for i in range(bars):
-        h = 14 + i * 3.2
-        bx = bx0 + i * (bw + gap)
-        box = [bx, rows[2] + 56 - h, bx + bw, rows[2] + 56]
-        if i < round(uvv):
-            d.rectangle(box, fill=BLACK)
+        wx = x + d.textlength(ws, font=val) + 40
+        wind_arrow(d, wx, 337, 46, (bearing + 180) % 360)
+
+    d.text((x, 403), "uv", font=lab, fill=BLACK, anchor="ls")
+    uv_max = (today or {}).get("uv_index")
+    if uv_max is None:
+        uv_max = cur.get("uv_index")
+    uv_txt = t_int(uv_max) if uv_max is not None else "–"
+    d.text((x, 462), uv_txt, font=val, fill=BLACK, anchor="ls")
+    uv_now = cur.get("uv_index") or 0.0
+    bx = x + d.textlength(uv_txt, font=val) + 16
+    bw, gap, bh = 8, 4, 40
+    for i in range(11):
+        r = [bx + i * (bw + gap), 462 - bh, bx + i * (bw + gap) + bw, 462]
+        if i < round(uv_now):
+            d.rectangle(r, fill=BLACK)
         else:
-            d.rectangle(box, outline=BLACK, width=2)
-    d.text((bx0 - 18, rows[2] + 34), t_int(uv) if uv is not None else "–", font=serif(54, 700),
-           fill=BLACK, anchor="rm")
+            d.rectangle(r, outline=BLACK, width=2)
 
 
-def _chart(d, hourly: list[dict], tz, lat, lon):
+def _chart(d, img, hourly, tz, lat, lon):
     pts = hourly[:25]
     if len(pts) < 2:
         return
-    x0, x1, y0, y1 = M, W - M, 440, 800
+    x0, x1, y0, y1 = M, W - M, 495, 822
     times = [_local(p["datetime"], tz) for p in pts]
     temps = [p["temperature"] for p in pts]
     feels = [feels_of(p) for p in pts]
     precs = [p.get("precipitation") or 0.0 for p in pts]
     t_start, t_end = times[0], times[-1]
     span = (t_end - t_start).total_seconds()
+    n = len(pts)
 
     def XT(t):
         return x0 + (x1 - x0) * (t - t_start).total_seconds() / span
 
     def X(i):
-        return x0 + (x1 - x0) * i / (len(pts) - 1)
+        return x0 + (x1 - x0) * i / (n - 1)
 
     lo = min(temps + feels + [0])
     hi = max(temps + feels + [0])
-    pad = max(1.5, (hi - lo) * 0.12)
-    lo -= pad
-    hi += pad * 2.2  # miejsce na podpisy nad linią
+    rng = max(6.0, hi - lo)
+    lo -= rng * 0.12
+    hi += rng * 0.28
 
     def Y(v):
         return y1 - (y1 - y0) * (v - lo) / (hi - lo)
 
-    # noc / dzień
-    d.rectangle([x0, y0, x1, y1], fill=NIGHT)
+    # tło nocy i białe „słońce” od wschodu do zachodu
+    layer = Image.new("L", (x1 - x0, y1 - y0), GRAY)
+    ld = ImageDraw.Draw(layer)
+    sun_labels = []
     if lat is not None and lon is not None:
         day = t_start.date() - timedelta(days=1)
-        while day <= t_end.date():
+        while day <= t_end.date() + timedelta(days=1):
             rise, sett = sun_times(day, lat, lon, tz)
             if rise and sett and sett > t_start and rise < t_end:
-                a = max(x0, XT(max(rise, t_start)))
-                b = min(x1, XT(min(sett, t_end)))
-                d.rectangle([a, y0, b, y1], fill=WHITE)
-                f = sans(30)
+                xr, xs = XT(rise) - x0, XT(sett) - x0
+                r = (xs - xr) / 2
+                cx = (xr + xs) / 2
+                ry = min(r, (y1 - y0) * 0.95)
+                ld.ellipse([cx - r, (y1 - y0) - ry, cx + r, (y1 - y0) + ry], fill=WHITE)
                 if t_start < rise < t_end:
-                    d.text((XT(rise) + 14, y0 + 14), f"wschód {rise:%-H:%M}", font=f, fill=BLACK, anchor="lt")
+                    sun_labels.append((XT(rise) - 12, "rs", f"{rise.hour}:{rise.minute:02d}"))
                 if t_start < sett < t_end:
-                    d.text((XT(sett) - 14, y0 + 14), f"zachód {sett:%-H:%M}", font=f, fill=BLACK, anchor="rt")
+                    sun_labels.append((XT(sett) + 12, "ls", f"{sett.hour}:{sett.minute:02d}"))
             day += timedelta(days=1)
+    img.paste(layer, (x0, y0))
 
-    # linia 0°
+    busy = []
+    for x, anc, txt in sun_labels:
+        x = min(max(x, x0 + 10), x1 - 10)
+        if anc == "rs" and x - d.textlength(txt, font=font(32, 600)) < x0 + 10:
+            anc, x = "ls", x0 + 10
+        d.text((x, y1 - 14), txt, font=font(32, 600), fill=BLACK, anchor=anc)
+        busy.append(d.textbbox((x, y1 - 14), txt, font=font(32, 600), anchor=anc))
+
     if lo < 0 < hi:
-        d.line([(x0, Y(0)), (x1, Y(0))], fill=MID, width=2)
-        d.text((x0 + 14, Y(0) + 8), "0°", font=sans(30), fill=BLACK, anchor="lt")
+        d.line([(x0, Y(0)), (x1, Y(0))], fill=BLACK, width=2)
+        d.text((x0 + 14, Y(0) + 8), "0°", font=font(30), fill=BLACK, anchor="lt")
+        busy.append(d.textbbox((x0 + 14, Y(0) + 8), "0°", font=font(30), anchor="lt"))
 
     # opady
-    busy = []  # zajęte prostokąty (do omijania podpisami)
     total = sum(precs)
     if total > 0:
         pmax = max(1.5, max(precs))
-        bar_h = (y1 - y0) * 0.22
-        bw = (x1 - x0) / (len(pts) - 1) * 0.7
+        bar_h = (y1 - y0) * 0.2
+        bw = (x1 - x0) / (n - 1) * 0.72
         last_x = None
         for i, p in enumerate(precs):
             if p <= 0:
@@ -407,106 +410,111 @@ def _chart(d, hourly: list[dict], tz, lat, lon):
             d.rectangle([X(i) - bw / 2, y1 - h, X(i) + bw / 2, y1], fill=BLACK)
             busy.append((X(i) - bw / 2, y1 - h, X(i) + bw / 2, y1))
             last_x = X(i) + bw / 2
-        if last_x is not None:
-            lx = min(last_x + 16, x1 - 140)
-            pos = (lx, y1 - 14)
-            d.text(pos, f"{fmt_mm(total)} mm", font=sans(34, True), fill=BLACK, anchor="lb")
-            busy.append(d.textbbox(pos, f"{fmt_mm(total)} mm", font=sans(34, True), anchor="lb"))
+        txt = f"{fmt_mm(total)} mm"
+        f = font(34, 700)
+        lx = min(last_x + 14, x1 - d.textlength(txt, font=f) - 10)
+        bb = d.textbbox((lx, y1 - 14), txt, font=f, anchor="ls")
+        if any(_overlap(bb, b) for b in busy):
+            lx = max(x0 + 10, min(x1 - 200, last_x - bw * 3))
+            bb = d.textbbox((lx, y1 - bar_h - 30), txt, font=f, anchor="ls")
+            d.text((lx, y1 - bar_h - 30), txt, font=f, fill=BLACK, anchor="ls")
+        else:
+            d.text((lx, y1 - 14), txt, font=f, fill=BLACK, anchor="ls")
+        busy.append(bb)
 
-    # odczuwalna – kropki i jeden podpis przy minimum
-    dotted_line(d, [(X(i), Y(v)) for i, v in enumerate(feels)])
-    i_fmin = min(range(len(feels)), key=lambda i: feels[i])
-    ftxt = f"odczuwalna {t_int(feels[i_fmin])}°"
-    ff = sans(32)
+    # linie
+    dashed_line(d, [(X(i), Y(v)) for i, v in enumerate(feels)], width=3)
+    d.line([(X(i), Y(v)) for i, v in enumerate(temps)], fill=BLACK, width=10, joint="curve")
 
-    def hits(bb):
-        if bb[3] > y1 - 6 or bb[1] < y0 + 50:
-            return True
-        n = 40
-        for j in range(n + 1):  # linia temperatury nie może przechodzić przez podpis
-            xx = bb[0] + (bb[2] - bb[0]) * j / n
-            k = (xx - x0) / (x1 - x0) * (len(pts) - 1)
-            a = int(min(len(pts) - 2, max(0, math.floor(k))))
-            for series in (temps, feels):
-                yy = Y(series[a] + (series[a + 1] - series[a]) * (k - a))
+    def series_hits(bb):
+        for j in range(41):
+            xx = bb[0] + (bb[2] - bb[0]) * j / 40
+            k = (xx - x0) / (x1 - x0) * (n - 1)
+            a = int(min(n - 2, max(0, math.floor(k))))
+            for s in (temps, feels):
+                yy = Y(s[a] + (s[a + 1] - s[a]) * (k - a))
                 if bb[1] - 10 <= yy <= bb[3] + 10:
                     return True
-        return any(bb[0] < b[2] + 10 and bb[2] > b[0] - 10 and bb[1] < b[3] + 6 and bb[3] > b[1] - 6
-                   for b in busy)
+        return False
 
-    tw = text_w(d, ftxt, ff)
-    candidates = []
-    xs = [x for x in range(int(x0 + tw / 2 + 10), int(x1 - tw / 2 - 10), 30)]
-    xs.sort(key=lambda x: abs(x - X(i_fmin)))
-    for fx in xs:
-        lo_y = max(Y(feels[min(len(pts) - 1, max(0, round((xx - x0) / (x1 - x0) * (len(pts) - 1))))])
-                   for xx in (fx - tw / 2, fx, fx + tw / 2))
-        hi_y = min(Y(feels[min(len(pts) - 1, max(0, round((xx - x0) / (x1 - x0) * (len(pts) - 1))))])
-                   for xx in (fx - tw / 2, fx, fx + tw / 2))
-        candidates.append(((fx, lo_y + 18), "mt"))
-        candidates.append(((fx, hi_y - 18), "mb"))
-    for pos, anc in candidates:
-        bb = d.textbbox(pos, ftxt, font=ff, anchor=anc)
-        if not hits(bb):
-            d.text(pos, ftxt, font=ff, fill=BLACK, anchor=anc)
-            break
-
-    # temperatura
-    d.line([(X(i), Y(v)) for i, v in enumerate(temps)], fill=BLACK, width=8, joint="curve")
-
-    # podpisy: start, koniec, ekstrema lokalne
-    n = len(temps)
+    # podpisy temperatury
     labels = {0, n - 1}
     peaks = [i for i in range(1, n - 1) if temps[i] >= temps[i - 1] and temps[i] >= temps[i + 1]]
     valleys = [i for i in range(1, n - 1) if temps[i] <= temps[i - 1] and temps[i] <= temps[i + 1]]
-    picks = []
-    if peaks:
-        picks.append(max(peaks, key=lambda i: temps[i]))
-    if valleys:
-        picks.append(min(valleys, key=lambda i: temps[i]))
-    for i in picks:
-        r = round(temps[i])
-        if r != round(temps[0]) and r != round(temps[-1]):
-            labels.add(i)
-    f = serif(50, 700)
+    for group, pick in ((peaks, max), (valleys, min)):
+        if group:
+            i = pick(group, key=lambda k: temps[k])
+            if round(temps[i]) not in (round(temps[0]), round(temps[-1])):
+                labels.add(i)
+    f = font(52, 700)
     placed = []
     for i in sorted(labels):
         x = X(i)
         if any(abs(x - px) < 110 for px in placed):
             continue
         placed.append(x)
-        anchor = "lb" if i == 0 else ("rb" if i == len(temps) - 1 else "mb")
-        xo = 14 if i == 0 else (-14 if i == len(temps) - 1 else 0)
-        d.text((x + xo, Y(temps[i]) - 18), f"{t_int(temps[i])}°", font=f, fill=BLACK, anchor=anchor)
+        anchor = "ls" if i == 0 else ("rs" if i == n - 1 else "ms")
+        xo = 14 if i == 0 else (-14 if i == n - 1 else 0)
+        pos = (x + xo, Y(temps[i]) - 22)
+        d.text(pos, f"{t_int(temps[i])}°", font=f, fill=BLACK, anchor=anchor)
+        busy.append(d.textbbox(pos, f"{t_int(temps[i])}°", font=f, anchor=anchor))
 
-    # oś X
-    d.line([(x0, y1), (x1, y1)], fill=BLACK, width=3)
+    # podpis odczuwalnej (przy minimum, w wolnym miejscu)
+    i_fmin = min(range(n), key=lambda i: feels[i])
+    ftxt = f"odczuwalna {t_int(feels[i_fmin])}°"
+    ff = font(32)
+    tw = d.textlength(ftxt, font=ff)
+    xs = list(range(int(x0 + tw / 2 + 10), int(x1 - tw / 2 - 10), 30))
+    xs.sort(key=lambda x: abs(x - X(i_fmin)))
+
+    def fy(xx):
+        k = min(n - 1, max(0, round((xx - x0) / (x1 - x0) * (n - 1))))
+        return Y(feels[k])
+
+    for fx in xs:
+        ys = [fy(fx - tw / 2), fy(fx), fy(fx + tw / 2)]
+        for pos, anc in (((fx, max(ys) + 16), "mt"), ((fx, min(ys) - 16), "mb")):
+            bb = d.textbbox(pos, ftxt, font=ff, anchor=anc)
+            if bb[1] < y0 + 6 or bb[3] > y1 - 6 or series_hits(bb) or any(_overlap(bb, b) for b in busy):
+                continue
+            d.text(pos, ftxt, font=ff, fill=BLACK, anchor=anc)
+            break
+        else:
+            continue
+        break
+
+    # oś czasu
+    d.rectangle([x0, y1, x1, y1 + 6], fill=BLACK)
     for i, t in enumerate(times):
         if i % 3:
             continue
-        anchor = "lt" if i == 0 else ("rt" if i == len(times) - 1 else "mt")
-        d.text((X(i), y1 + 16), f"{t.hour}", font=sans(34, i == 0), fill=BLACK, anchor=anchor)
+        anchor = "lt" if i == 0 else ("rt" if i == n - 1 else "mt")
+        d.text((X(i), y1 + 16), f"{t.hour}", font=font(34, 700 if i == 0 else 400), fill=BLACK, anchor=anchor)
 
 
-def _days(d, days: list[dict], tz):
+def _overlap(a, b, pad=6):
+    return a[0] < b[2] + pad and a[2] > b[0] - pad and a[1] < b[3] + pad and a[3] > b[1] - pad
+
+
+def _days(d, days, tz):
     if not days:
         return
-    y = 880
-    cw = (W - 2 * M) / len(days)
+    cw = (W - 2 * M + 25) / len(days)
     for i, day in enumerate(days):
         cx = M + cw * i
+        d.rectangle([cx, 888, cx + cw - 25, 898], fill=BLACK)
         t = _local(day["datetime"], tz)
-        d.text((cx, y), DNI[t.weekday()], font=serif(44, 700, 30), fill=BLACK, anchor="lt")
-        draw_icon(d, day.get("condition"), cx + 48, y + 115, 100)
-        tx = cx + 108
+        d.text((cx, 942), DNI[t.weekday()], font=font(36, 700), fill=BLACK, anchor="ls")
+        draw_icon(d, day.get("condition"), cx + 50, 1002, 92)
+        tx = cx + 112
         hi = f"{t_int(day.get('temperature'))}°"
-        fh = serif(64, 700, 48)
-        d.text((tx, y + 130), hi, font=fh, fill=BLACK, anchor="ls")
-        d.text((tx + text_w(d, hi, fh) + 10, y + 130), f"{t_int(day.get('templow'))}°",
-               font=serif(44, 400, 36), fill=DARK, anchor="ls")
+        fh = font(58, 700)
+        d.text((tx, 1000), hi, font=fh, fill=BLACK, anchor="ls")
+        d.text((tx + d.textlength(hi, font=fh) + 10, 1000), f"{t_int(day.get('templow'))}°",
+               font=font(42), fill=BLACK, anchor="ls")
         p = day.get("precipitation") or 0.0
         if p >= 0.1:
-            d.text((tx, y + 145), f"{fmt_mm(p)} mm", font=sans(32), fill=BLACK, anchor="lt")
+            d.text((tx, 1036), f"{fmt_mm(p)} mm", font=font(29), fill=BLACK, anchor="ls")
 
 
 def _local(dt, tz):
@@ -521,13 +529,16 @@ def render(current: dict, hourly: list[dict], daily: list[dict], now: datetime, 
            lat: float | None = None, lon: float | None = None, rotate: int = 90) -> bytes:
     img = Image.new("L", (W, H), WHITE)
     d = ImageDraw.Draw(img)
-    d._image = img
     today = daily[0] if daily else None
     if today and _local(today["datetime"], tz).date() != now.date():
         today = None
+    night = is_night(now, lat, lon, tz)
+
+    _big_temp(d, current.get("temperature"))
     _header(d, now)
-    _top(d, current, today)
-    _chart(d, hourly, tz, lat, lon)
+    _middle(d, current, today, night)
+    _right(d, current, today)
+    _chart(d, img, hourly, tz, lat, lon)
     _days(d, daily[1:6] if today else daily[0:5], tz)
 
     if rotate:

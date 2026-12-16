@@ -15,4 +15,4 @@ HACS → Custom repositories → `https://github.com/jturnn/ha-kindle-pogoda` (I
 
 ## Czcionki
 
-Source Serif 4 (Adobe) i Lato (Łukasz Dziedzic), obie na licencji SIL Open Font License 1.1 — pliki licencji w `custom_components/kindle_pogoda/fonts/`. Pliki czcionek dołączone bez zmian.
+Jost (Owen Earl, indestructible type*), na licencji SIL Open Font License 1.1 — plik licencji w `custom_components/kindle_pogoda/fonts/`. Plik czcionki dołączony bez zmian.
