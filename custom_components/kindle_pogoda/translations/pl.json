@@ -1,0 +1,28 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Kindle Pogoda",
+        "description": "Obrazek: /api/kindle_pogoda/image.png",
+        "data": {
+          "weather_entity": "Encja pogody",
+          "rotate": "Obrót obrazka"
+        }
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Integracja jest już skonfigurowana."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Kindle Pogoda",
+        "data": {
+          "weather_entity": "Encja pogody",
+          "rotate": "Obrót obrazka"
+        }
+      }
+    }
+  }
+}

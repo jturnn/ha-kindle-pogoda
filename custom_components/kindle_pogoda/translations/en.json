@@ -1,0 +1,28 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Kindle Pogoda",
+        "description": "Image: /api/kindle_pogoda/image.png",
+        "data": {
+          "weather_entity": "Weather entity",
+          "rotate": "Image rotation"
+        }
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Kindle Pogoda",
+        "data": {
+          "weather_entity": "Weather entity",
+          "rotate": "Image rotation"
+        }
+      }
+    }
+  }
+}

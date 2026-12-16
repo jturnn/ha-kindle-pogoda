@@ -1,0 +1,14 @@
+{
+  "domain": "kindle_pogoda",
+  "name": "Kindle Pogoda",
+  "codeowners": ["@jturnn"],
+  "config_flow": true,
+  "dependencies": ["http", "weather"],
+  "documentation": "https://github.com/jturnn/ha-kindle-pogoda",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/jturnn/ha-kindle-pogoda/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.1.0"
+}
