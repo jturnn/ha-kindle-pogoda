@@ -282,7 +282,7 @@ def _middle(d, cur, today, night):
 
     t = cur.get("temperature")
     if today:
-        ax, ay, ro, ri = 1000, 392, 137, 90
+        ax, ay, ro, ri = 1000, 315, 137, 90
         d.pieslice([ax - ro, ay - ro, ax + ro, ay + ro], 180, 360, fill=BLACK)
         d.pieslice([ax - ri, ay - ri, ax + ri, ay + ri], 180, 360, fill=WHITE)
         lo, hi = today.get("templow"), today.get("temperature")
@@ -295,8 +295,18 @@ def _middle(d, cur, today, night):
             d.ellipse([px - 22, py - 22, px + 22, py + 22], fill=BLACK)
         p = today.get("precipitation") or 0.0
         d.text((ax, ay - 4), f"{fmt_mm(p)} mm", font=font(40, 500), fill=BLACK, anchor="ms")
-        d.text((ax - (ro + ri) / 2, 455), f"{t_int(lo)}°", font=font(52, 400), fill=BLACK, anchor="ms")
-        d.text((ax + (ro + ri) / 2, 455), f"{t_int(hi)}°", font=font(52, 700), fill=BLACK, anchor="ms")
+        d.text((ax - (ro + ri) / 2, 378), f"{t_int(lo)}°", font=font(52, 400), fill=BLACK, anchor="ms")
+        d.text((ax + (ro + ri) / 2, 378), f"{t_int(hi)}°", font=font(52, 700), fill=BLACK, anchor="ms")
+
+    hum = cur.get("humidity")
+    if hum is not None:
+        ax = 1000
+        lab, val = "wilgotność", f"{int(round(hum))}%"
+        fl, fv = font(30), font(46, 700)
+        wl, wv = d.textlength(lab, font=fl), d.textlength(val, font=fv)
+        x = ax - (wl + 12 + wv) / 2
+        d.text((x, 455), lab, font=fl, fill=BLACK, anchor="ls")
+        d.text((x + wl + 12, 455), val, font=fv, fill=BLACK, anchor="ls")
 
 
 def _right(d, cur, today):

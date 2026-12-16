@@ -17,6 +17,10 @@ from .render import render
 _LOGGER = logging.getLogger(__name__)
 
 
+class NoWeatherData(Exception):
+    """Pogoda chwilowo niedostępna (np. tuż po restarcie HA)."""
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     data = hass.data.setdefault(DOMAIN, {})
     data["entry"] = entry
@@ -59,12 +63,16 @@ async def build_image(hass: HomeAssistant, entry: ConfigEntry) -> bytes:
     if state is not None:
         current = dict(state.attributes)
         current["condition"] = state.state
+    if state is None or state.state in ("unavailable", "unknown"):
+        raise NoWeatherData(f"{entity_id} niedostępna")
     hourly = await _forecast(hass, entity_id, "hourly")
     daily = await _forecast(hass, entity_id, "daily")
 
     now = dt_util.now()
     cutoff = now.replace(minute=0, second=0, microsecond=0)
     hourly = [h for h in hourly if dt_util.parse_datetime(h["datetime"]) >= cutoff]
+    if not hourly or not daily:
+        raise NoWeatherData("brak prognozy")
 
     tz = dt_util.get_default_time_zone()
     rotate = int(opts.get(CONF_ROTATE, DEFAULT_ROTATE))
@@ -95,6 +103,12 @@ class KindlePogodaView(HomeAssistantView):
         else:
             try:
                 png = await build_image(self.hass, entry)
+            except NoWeatherData as err:
+                _LOGGER.info("Kindle Pogoda: %s, zwracam poprzedni obrazek", err)
+                if cache:
+                    png = cache[1]
+                else:
+                    return web.Response(status=503, text="pogoda chwilowo niedostępna")
             except Exception:  # noqa: BLE001
                 _LOGGER.exception("Błąd rysowania obrazka")
                 if cache:
