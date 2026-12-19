@@ -184,8 +184,8 @@ class MenuView(_PageView):
     name = "api:kindle_pogoda:menu"
 
     async def get(self, request: web.Request) -> web.Response:
-        self.seen("menu")
-        return _html(pages.menu_page())
+        # na razie tylko przepisy: menu od razu przekierowuje na listę
+        raise web.HTTPFound(f"{pages.BASE}/przepisy")
 
 
 class RecipeListView(_PageView):

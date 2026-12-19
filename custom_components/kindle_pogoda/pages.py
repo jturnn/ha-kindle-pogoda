@@ -1,4 +1,4 @@
-"""Strony HTML dla przeglądarki Kindle: menu, lista przepisów, przepis.
+"""Strony HTML dla przeglądarki Kindle: lista przepisów i przepis.
 
 Bez JavaScriptu, nawigacja samymi linkami. Zamiast przewijania strony
 są dzielone na ekrany (‹ ›), bo przewijanie na e-ink się rozmazuje.
@@ -52,12 +52,6 @@ p { margin: 4px 0; }
 .cat .circle { border-radius: 50%%; }
 a.item { display: block; border: 3px solid #000; padding: 8px 14px; margin: 6px 0; font-size: 23px; font-weight: 500; }
 a.item small { display: block; font-size: 17px; font-weight: 400; color: #444; }
-a.tile { display: block; border: 5px solid #000; height: 270px; margin: 20px 0; position: relative; }
-a.tile span { position: absolute; left: 28px; bottom: 22px; font-size: 44px; font-weight: 700; text-transform: uppercase; letter-spacing: 2px; }
-a.tile.off { border-color: #bbb; color: #bbb; }
-.shape { position: absolute; right: 30px; top: 30px; }
-.circle-big { width: 120px; height: 120px; border-radius: 50%%; background: #000; }
-.square-big { width: 110px; height: 110px; border: 14px solid #bbb; }
 table.cols { width: 100%%; border-collapse: collapse; }
 table.cols td { vertical-align: top; padding: 0; width: 50%%; }
 table.cols td.gap { width: 20px; }
@@ -103,16 +97,6 @@ def _paginate(units: list[tuple[int, str, bool]], budget: int) -> list[list[str]
     return screens
 
 
-# ---------- menu ----------
-
-def menu_page() -> str:
-    body = (
-        f"<a class='tile' href='{BASE}/przepisy'><div class='shape circle-big'></div><span>Przepisy</span></a>"
-        "<a class='tile off'><div class='shape square-big'></div><span>Światło</span></a>"
-    )
-    return _page("Kuchnia", "", body)
-
-
 # ---------- lista ----------
 
 def list_page(recipes: list[dict], screen: int) -> str:
@@ -129,13 +113,13 @@ def list_page(recipes: list[dict], screen: int) -> str:
             units.append((cost, f"<a class='item' href='{BASE}/przepisy/{r['id']}'>{escape(r['nazwa'])}</a>",
                           False))
     if not units:
-        return _page("Przepisy", f"<a href='{BASE}/menu'>‹ menu</a>",
+        return _page("Przepisy", "",
                      "<div class='err'>Brak przepisów z zaznaczonym „Na Kindle”.</div>")
     screens = _paginate(units, BUDGET_PX)
     s = max(0, min(screen, len(screens) - 1))
     nav = _nav(f"{BASE}/przepisy?s={s - 1}" if s > 0 else None, f"{s + 1} / {len(screens)}",
                f"{BASE}/przepisy?s={s + 1}" if s + 1 < len(screens) else None)
-    return _page("Przepisy", f"<a href='{BASE}/menu'>‹ menu</a>", "".join(screens[s]), nav)
+    return _page("Przepisy", "", "".join(screens[s]), nav)
 
 
 # ---------- przepis ----------
@@ -322,4 +306,4 @@ def recipe_page(rec: dict, screen: int, debug: bool = False) -> str:
 
 
 def error_page(msg: str) -> str:
-    return _page("Przepisy", f"<a href='{BASE}/menu'>‹ menu</a>", f"<div class='err'>{escape(msg)}</div>")
+    return _page("Przepisy", f"<a href='{BASE}/przepisy?fresh'>↻</a>", f"<div class='err'>{escape(msg)}</div>")
