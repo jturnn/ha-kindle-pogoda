@@ -10,11 +10,12 @@ from homeassistant.components.http import HomeAssistantView
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.util import dt as dt_util
 
 from . import pages
 from .const import (
-    CACHE_SECONDS, CONF_NOTION_DB, CONF_NOTION_TOKEN, CONF_ROTATE, CONF_WEATHER,
+    CACHE_SECONDS, CONF_NOTION_DB, PLATFORMS, SIGNAL_BATTERY, CONF_NOTION_TOKEN, CONF_ROTATE, CONF_WEATHER,
     DEFAULT_ROTATE, DOMAIN, IMAGE_URL,
 )
 from .notion import NotionRecipes, parse_id
@@ -39,6 +40,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             hass.http.register_view(view(hass))
         data["view_registered"] = True
     entry.async_on_unload(entry.add_update_listener(_reload))
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
 
@@ -47,6 +49,8 @@ async def _reload(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
+        return False
     data = hass.data.get(DOMAIN, {})
     data["entry"] = None
     data["cache"] = None
@@ -94,7 +98,10 @@ async def build_image(hass: HomeAssistant, entry: ConfigEntry) -> bytes:
 
 
 class KindlePogodaView(HomeAssistantView):
-    """Obrazek bez logowania (jak /local). Zawiera wyłącznie pogodę."""
+    """Obrazek bez logowania (jak /local). Zawiera wyłącznie pogodę.
+
+    Skrypt na Kindle dopisuje ?bat=<0-100>&chg=<0|1>, co zasila czujnik baterii.
+    """
 
     url = IMAGE_URL
     name = "api:kindle_pogoda:image"
@@ -103,11 +110,23 @@ class KindlePogodaView(HomeAssistantView):
     def __init__(self, hass: HomeAssistant) -> None:
         self.hass = hass
 
+    def _battery(self, request: web.Request) -> None:
+        try:
+            level = int(request.query.get("bat", ""))
+        except ValueError:
+            return
+        if not 0 <= level <= 100:
+            return
+        chg = request.query.get("chg")
+        charging = None if chg not in ("0", "1") else chg == "1"
+        async_dispatcher_send(self.hass, SIGNAL_BATTERY, level, charging, dt_util.now().isoformat())
+
     async def get(self, request: web.Request) -> web.Response:
         data = self.hass.data.get(DOMAIN, {})
         entry = data.get("entry")
         if entry is None:
             return web.Response(status=404, text="Kindle Pogoda nie jest skonfigurowana")
+        self._battery(request)
         cache = data.get("cache")
         if cache and time.monotonic() - cache[0] < CACHE_SECONDS and "fresh" not in request.query:
             png = cache[1]
