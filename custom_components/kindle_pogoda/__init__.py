@@ -35,7 +35,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     token, db = opts.get(CONF_NOTION_TOKEN), parse_id(opts.get(CONF_NOTION_DB, ""))
     data["notion"] = NotionRecipes(async_get_clientsession(hass), token, db) if token and db else None
     if not data.get("view_registered"):
-        for view in (KindlePogodaView, MenuView, RecipeListView, RecipeView, FontView):
+        for view in (KindlePogodaView, MenuView, RecipeListView, RecipeView, StanView, FontView):
             hass.http.register_view(view(hass))
         data["view_registered"] = True
     entry.async_on_unload(entry.add_update_listener(_reload))
@@ -155,12 +155,17 @@ class _PageView(HomeAssistantView):
     def notion(self) -> NotionRecipes | None:
         return self.hass.data.get(DOMAIN, {}).get("notion")
 
+    def seen(self, kind: str) -> None:
+        """Ostatnio otwarta strona (dla skryptu na Kindle: kiedy zasnąć)."""
+        self.hass.data.setdefault(DOMAIN, {})["last_page"] = (kind, time.monotonic())
+
 
 class MenuView(_PageView):
     url = "/api/kindle_pogoda/menu"
     name = "api:kindle_pogoda:menu"
 
     async def get(self, request: web.Request) -> web.Response:
+        self.seen("menu")
         return _html(pages.menu_page())
 
 
@@ -169,6 +174,7 @@ class RecipeListView(_PageView):
     name = "api:kindle_pogoda:przepisy"
 
     async def get(self, request: web.Request) -> web.Response:
+        self.seen("lista")
         notion = self.notion()
         if notion is None:
             return _html(pages.error_page("Brak tokenu lub bazy Notion w ustawieniach integracji."))
@@ -185,6 +191,7 @@ class RecipeView(_PageView):
     name = "api:kindle_pogoda:przepis"
 
     async def get(self, request: web.Request, page_id: str) -> web.Response:
+        self.seen("przepis")
         notion = self.notion()
         if notion is None:
             return _html(pages.error_page("Brak tokenu lub bazy Notion w ustawieniach integracji."))
@@ -196,6 +203,20 @@ class RecipeView(_PageView):
         if rec is None:
             return _html(pages.error_page("Nie ma takiego przepisu (albo nie jest „Na Kindle”)."), 404)
         return _html(pages.recipe_page(rec, _screen(request), debug="debug" in request.query))
+
+
+class StanView(_PageView):
+    """Dla skryptu na Kindle: "<rodzaj strony> <sekundy od otwarcia>"."""
+
+    url = "/api/kindle_pogoda/stan"
+    name = "api:kindle_pogoda:stan"
+
+    async def get(self, request: web.Request) -> web.Response:
+        last = self.hass.data.get(DOMAIN, {}).get("last_page")
+        if not last:
+            return web.Response(text="brak 999999\n")
+        return web.Response(text=f"{last[0]} {int(time.monotonic() - last[1])}\n",
+                            headers={"Cache-Control": "no-store"})
 
 
 class FontView(_PageView):

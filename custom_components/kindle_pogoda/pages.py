@@ -14,7 +14,7 @@ KATEGORIE = ["Śniadanie", "Zupa", "Obiad", "Przekąska", "Do chleba", "Sos",
              "Słodkie", "Słone", "Święta", "Inne"]
 
 # Podział na ekrany: szacunek wysokości w px (logicznych), do strojenia na urządzeniu.
-BUDGET_PX = 624
+BUDGET_PX = 650
 
 CSS = """
 @font-face { font-family: Jost; src: url('%(base)s/jost.ttf'); font-weight: 100 900; }
@@ -28,7 +28,7 @@ a { color: #000; text-decoration: none; }
 .top h1 { margin: 0; font-size: 26px; font-weight: 600; padding: 0 18px; letter-spacing: .5px; }
 .top h1.long { font-size: 20px; line-height: 1.12; }
 .top .right { text-align: right; }
-.main { padding: 14px 24px 0; height: 640px; overflow: hidden; }
+.main { padding: 14px 24px 0; height: 666px; overflow: hidden; }
 .nav { display: table; width: 100%%; border-top: 4px solid #000; height: 76px; table-layout: fixed; }
 .nav > * { display: table-cell; vertical-align: middle; text-align: center; font-size: 24px; font-weight: 600; }
 .nav .off { color: #bbb; }
