@@ -6,7 +6,9 @@
         "description": "Obrazek: /api/kindle_pogoda/image.png",
         "data": {
           "weather_entity": "Encja pogody",
-          "rotate": "Obrót obrazka"
+          "rotate": "Obrót obrazka",
+          "notion_token": "Token integracji Notion (ntn_…)",
+          "notion_database": "Baza przepisów Notion (link lub ID)"
         }
       }
     },
@@ -20,7 +22,9 @@
         "title": "Kindle Pogoda",
         "data": {
           "weather_entity": "Encja pogody",
-          "rotate": "Obrót obrazka"
+          "rotate": "Obrót obrazka",
+          "notion_token": "Token integracji Notion (ntn_…)",
+          "notion_database": "Baza przepisów Notion (link lub ID)"
         }
       }
     }

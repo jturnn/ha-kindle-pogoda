@@ -7,7 +7,7 @@ from homeassistant.config_entries import ConfigEntry, ConfigFlow, OptionsFlow
 from homeassistant.core import callback
 from homeassistant.helpers import selector
 
-from .const import CONF_ROTATE, CONF_WEATHER, DEFAULT_ROTATE, DOMAIN
+from .const import CONF_NOTION_DB, CONF_NOTION_TOKEN, CONF_ROTATE, CONF_WEATHER, DEFAULT_ROTATE, DOMAIN
 
 ROTATE_SELECTOR = selector.SelectSelector(
     selector.SelectSelectorConfig(
@@ -26,6 +26,10 @@ def _schema(defaults: dict) -> vol.Schema:
         vol.Required(CONF_WEATHER, default=defaults.get(CONF_WEATHER, vol.UNDEFINED)):
             selector.EntitySelector(selector.EntitySelectorConfig(domain="weather")),
         vol.Required(CONF_ROTATE, default=defaults.get(CONF_ROTATE, DEFAULT_ROTATE)): ROTATE_SELECTOR,
+        vol.Optional(CONF_NOTION_TOKEN, description={"suggested_value": defaults.get(CONF_NOTION_TOKEN)}):
+            selector.TextSelector(selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)),
+        vol.Optional(CONF_NOTION_DB, description={"suggested_value": defaults.get(CONF_NOTION_DB)}):
+            selector.TextSelector(),
     })
 
 

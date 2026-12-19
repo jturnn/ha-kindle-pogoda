@@ -6,7 +6,9 @@
         "description": "Image: /api/kindle_pogoda/image.png",
         "data": {
           "weather_entity": "Weather entity",
-          "rotate": "Image rotation"
+          "rotate": "Image rotation",
+          "notion_token": "Notion integration token (ntn_…)",
+          "notion_database": "Notion recipes database (link or ID)"
         }
       }
     },
@@ -20,7 +22,9 @@
         "title": "Kindle Pogoda",
         "data": {
           "weather_entity": "Weather entity",
-          "rotate": "Image rotation"
+          "rotate": "Image rotation",
+          "notion_token": "Notion integration token (ntn_…)",
+          "notion_database": "Notion recipes database (link or ID)"
         }
       }
     }

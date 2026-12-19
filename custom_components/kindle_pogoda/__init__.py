@@ -1,4 +1,4 @@
-"""Kindle Pogoda: obrazek PNG z pogodą dla czytnika e-ink."""
+"""Kindle Pogoda: obrazek PNG z pogodą i strony z przepisami dla czytnika e-ink."""
 from __future__ import annotations
 
 import logging
@@ -9,10 +9,16 @@ from aiohttp import web
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.util import dt as dt_util
 
-from .const import CACHE_SECONDS, CONF_ROTATE, CONF_WEATHER, DEFAULT_ROTATE, DOMAIN, IMAGE_URL
-from .render import render
+from . import pages
+from .const import (
+    CACHE_SECONDS, CONF_NOTION_DB, CONF_NOTION_TOKEN, CONF_ROTATE, CONF_WEATHER,
+    DEFAULT_ROTATE, DOMAIN, IMAGE_URL,
+)
+from .notion import NotionRecipes, parse_id
+from .render import FONT_FILE, render
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -25,8 +31,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     data = hass.data.setdefault(DOMAIN, {})
     data["entry"] = entry
     data["cache"] = None
+    opts = {**entry.data, **entry.options}
+    token, db = opts.get(CONF_NOTION_TOKEN), parse_id(opts.get(CONF_NOTION_DB, ""))
+    data["notion"] = NotionRecipes(async_get_clientsession(hass), token, db) if token and db else None
     if not data.get("view_registered"):
-        hass.http.register_view(KindlePogodaView(hass))
+        for view in (KindlePogodaView, MenuView, RecipeListView, RecipeView, FontView):
+            hass.http.register_view(view(hass))
         data["view_registered"] = True
     entry.async_on_unload(entry.add_update_listener(_reload))
     return True
@@ -40,6 +50,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     data = hass.data.get(DOMAIN, {})
     data["entry"] = None
     data["cache"] = None
+    data["notion"] = None
     return True
 
 
@@ -119,3 +130,79 @@ class KindlePogodaView(HomeAssistantView):
                 data["cache"] = (time.monotonic(), png)
         return web.Response(body=png, content_type="image/png",
                             headers={"Cache-Control": "no-store"})
+
+
+# ---------- strony dla przeglądarki Kindle (bez logowania, tylko odczyt) ----------
+
+def _html(text: str, status: int = 200) -> web.Response:
+    return web.Response(text=text, status=status, content_type="text/html", charset="utf-8",
+                        headers={"Cache-Control": "no-store"})
+
+
+def _screen(request: web.Request) -> int:
+    try:
+        return int(request.query.get("s", 0))
+    except ValueError:
+        return 0
+
+
+class _PageView(HomeAssistantView):
+    requires_auth = False
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        self.hass = hass
+
+    def notion(self) -> NotionRecipes | None:
+        return self.hass.data.get(DOMAIN, {}).get("notion")
+
+
+class MenuView(_PageView):
+    url = "/api/kindle_pogoda/menu"
+    name = "api:kindle_pogoda:menu"
+
+    async def get(self, request: web.Request) -> web.Response:
+        return _html(pages.menu_page())
+
+
+class RecipeListView(_PageView):
+    url = "/api/kindle_pogoda/przepisy"
+    name = "api:kindle_pogoda:przepisy"
+
+    async def get(self, request: web.Request) -> web.Response:
+        notion = self.notion()
+        if notion is None:
+            return _html(pages.error_page("Brak tokenu lub bazy Notion w ustawieniach integracji."))
+        try:
+            recipes = await notion.recipes(fresh="fresh" in request.query)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Kindle Pogoda: Notion: %s", err)
+            return _html(pages.error_page(f"Nie udało się pobrać przepisów: {err}"))
+        return _html(pages.list_page(recipes, _screen(request)))
+
+
+class RecipeView(_PageView):
+    url = "/api/kindle_pogoda/przepisy/{page_id}"
+    name = "api:kindle_pogoda:przepis"
+
+    async def get(self, request: web.Request, page_id: str) -> web.Response:
+        notion = self.notion()
+        if notion is None:
+            return _html(pages.error_page("Brak tokenu lub bazy Notion w ustawieniach integracji."))
+        try:
+            rec = await notion.recipe(page_id.replace("-", "").lower(), fresh="fresh" in request.query)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Kindle Pogoda: Notion: %s", err)
+            return _html(pages.error_page(f"Nie udało się pobrać przepisu: {err}"))
+        if rec is None:
+            return _html(pages.error_page("Nie ma takiego przepisu (albo nie jest „Na Kindle”)."), 404)
+        return _html(pages.recipe_page(rec, _screen(request)))
+
+
+class FontView(_PageView):
+    url = "/api/kindle_pogoda/jost.ttf"
+    name = "api:kindle_pogoda:font"
+
+    async def get(self, request: web.Request) -> web.Response:
+        body = await self.hass.async_add_executor_job(FONT_FILE.read_bytes)
+        return web.Response(body=body, content_type="font/ttf",
+                            headers={"Cache-Control": "public, max-age=604800"})
