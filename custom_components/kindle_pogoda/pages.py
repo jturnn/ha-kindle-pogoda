@@ -14,9 +14,7 @@ KATEGORIE = ["Śniadanie", "Zupa", "Obiad", "Przekąska", "Do chleba", "Sos",
              "Słodkie", "Słone", "Święta", "Inne"]
 
 # Podział na ekrany: szacunek wysokości w px (logicznych), do strojenia na urządzeniu.
-CHARS_PER_LINE = 48
-LINE_PX = 29
-BUDGET_PX = 610
+BUDGET_PX = 634
 
 CSS = """
 @font-face { font-family: Jost; src: url('%(base)s/jost.ttf'); font-weight: 100 900; }
@@ -34,13 +32,13 @@ a { color: #000; text-decoration: none; }
 .nav { display: table; width: 100%%; border-top: 4px solid #000; height: 76px; table-layout: fixed; }
 .nav > * { display: table-cell; vertical-align: middle; text-align: center; font-size: 24px; font-weight: 600; }
 .nav .off { color: #bbb; }
-.nav .mid { font-weight: 400; font-size: 20px; }
+.nav .mid { font-weight: 400; font-size: 19px; text-transform: lowercase; }
 h2 { font-size: 25px; font-weight: 700; margin: 10px 0 6px; text-transform: uppercase; letter-spacing: 1px; }
 h2 .mark { display: inline-block; width: 16px; height: 16px; background: #000; margin-right: 10px; vertical-align: 1px; }
-h3 { font-size: 21px; font-weight: 600; margin: 8px 0 2px; border-bottom: 2px solid #000; display: inline-block; }
+h3 { font-size: .95em; font-weight: 600; margin: 8px 0 2px; border-bottom: 2px solid #000; display: inline-block; }
 ul, ol { margin: 0 0 4px; padding: 0; list-style: none; }
 li { margin: 3px 0; padding-left: 26px; position: relative; }
-ul li:before { content: ''; position: absolute; left: 4px; top: 11px; width: 9px; height: 9px; border-radius: 50%%; background: #000; }
+ul li:before { content: ''; position: absolute; left: 4px; top: .5em; width: .4em; height: .4em; border-radius: 50%%; background: #000; }
 li.sub { margin-left: 26px; }
 ol li { padding-left: 46px; margin: 8px 0; }
 ol li b.n { position: absolute; left: 0; top: 1px; width: 34px; height: 30px; background: #000; color: #fff;
@@ -60,6 +58,9 @@ a.tile.off { border-color: #bbb; color: #bbb; }
 .shape { position: absolute; right: 30px; top: 30px; }
 .circle-big { width: 120px; height: 120px; border-radius: 50%%; background: #000; }
 .square-big { width: 110px; height: 110px; border: 14px solid #bbb; }
+table.cols { width: 100%%; border-collapse: collapse; }
+table.cols td { vertical-align: top; padding: 0; width: 50%%; }
+table.cols td.gap { width: 20px; }
 .err { border: 4px solid #000; padding: 16px; margin-top: 30px; }
 """
 
@@ -79,10 +80,6 @@ def _nav(prev_href: str | None, label: str, next_href: str | None) -> str:
     prev = f"<a href='{prev_href}'>‹ wstecz</a>" if prev_href else "<span class='off'>‹ wstecz</span>"
     nxt = f"<a href='{next_href}'>dalej ›</a>" if next_href else "<span class='off'>dalej ›</span>"
     return f"<div class='nav'>{prev}<span class='mid'>{escape(label)}</span>{nxt}</div>"
-
-
-def _lines(text: str, chars: int = CHARS_PER_LINE) -> int:
-    return 1 + len(text) // chars
 
 
 def _paginate(units: list[tuple[int, str, bool]], budget: int) -> list[list[str]]:
@@ -128,11 +125,8 @@ def list_page(recipes: list[dict], screen: int) -> str:
         shape = "mark circle" if n % 2 else "mark"
         units.append((36, f"<div class='cat'><span class='{shape}'></span>{escape(cat)}</div>", True))
         for r in groups[cat]:
-            sub = " · ".join(x for x in (r["czas"], r["porcje"]) if x)
-            small = f"<small>{escape(sub[:60])}</small>" if sub else ""
-            cost = (80 if sub else 56) + (LINE_PX if len(r["nazwa"]) > 40 else 0)
-            units.append((cost,
-                          f"<a class='item' href='{BASE}/przepisy/{r['id']}'>{escape(r['nazwa'])}{small}</a>",
+            cost = 60 + (30 if len(r["nazwa"]) > 40 else 0)
+            units.append((cost, f"<a class='item' href='{BASE}/przepisy/{r['id']}'>{escape(r['nazwa'])}</a>",
                           False))
     if not units:
         return _page("Przepisy", f"<a href='{BASE}/menu'>‹ menu</a>",
@@ -145,40 +139,186 @@ def list_page(recipes: list[dict], screen: int) -> str:
 
 
 # ---------- przepis ----------
+# Ekran = cała sekcja (Składniki / Przygotowanie / ...). Jeśli się nie mieści,
+# zmniejszamy czcionkę; dzielimy dopiero przy najmniejszej. Krótkie sekcje
+# (np. Wskazówki) dołączamy do poprzedniego ekranu, gdy się zmieszczą.
 
-def _item_html(it: dict, num: int) -> tuple[int, str]:
+CONTENT_W = 552
+CHAR_W = 0.47          # średnia szerokość znaku Jost w em
+SIZES_INGR = [20, 19, 18, 17, 16]
+SIZES_STEPS = [22, 21, 20, 19, 18, 17]
+OWN_SCREEN = ("składniki", "przygotowanie")
+
+
+def _n_lines(text: str, width: float, f: int) -> int:
+    per = max(10, int(width / (CHAR_W * f)))
+    lines = 0
+    for word_line in text.split("\n"):
+        lines += 1 + max(0, len(word_line) - 1) // per
+    return lines
+
+
+def _item(it: dict, num: int, f: int, width: float = 0) -> tuple[float, str, bool]:
+    width = width or CONTENT_W
     text = escape(it["tekst"])
+    lh = 1.32 * f
     sub = " class='sub'" if it.get("poziom") else ""
+    indent = 26 if it.get("poziom") else 0
     if it["typ"] == "krok":
-        return 16 + LINE_PX * _lines(it["tekst"], CHARS_PER_LINE - 4), f"<ol><li{sub}><b class='n'>{num}</b>{text}</li></ol>"
+        h = 16 + lh * _n_lines(it["tekst"], width - 46 - indent, f)
+        return h, f"<ol><li{sub}><b class='n'>{num}</b>{text}</li></ol>", False
     if it["typ"] == "punkt":
-        return 6 + LINE_PX * _lines(it["tekst"]), f"<ul><li{sub}>{text}</li></ul>"
+        h = 6 + lh * _n_lines(it["tekst"], width - 26 - indent, f)
+        return h, f"<ul><li{sub}>{text}</li></ul>", False
     if it["typ"] == "h3":
-        return 42, f"<h3>{text}</h3>"
-    return 8 + LINE_PX * _lines(it["tekst"]), f"<p>{text}</p>"
+        return 1.25 * f + 14, f"<h3>{text}</h3>", True
+    return 8 + lh * _n_lines(it["tekst"], width, f), f"<p>{text}</p>", False
 
 
-def recipe_page(rec: dict, screen: int) -> str:
-    units: list[tuple[int, str, bool]] = []
-    meta = [(k, rec[v]) for k, v in (("Czas", "czas"), ("Porcje", "porcje"), ("Piekarnik", "piekarnik")) if rec[v]]
-    if meta:
-        rows = "".join(f"<div><b>{k}</b>{escape(v)}</div>" for k, v in meta)
-        units.append((34 + 28 * sum(1 + len(v) // 36 for _, v in meta), f"<div class='meta'>{rows}</div>", False))
-    for sec in rec["sekcje"]:
+def _meta_unit(rec: dict) -> tuple[float, str, bool] | None:
+    meta = [(k, rec[v]) for k, v in (("Czas", "czas"), ("Porcje", "porcje"), ("Piekarnik", "piekarnik")) if rec.get(v)]
+    if not meta:
+        return None
+    rows = "".join(f"<div><b>{k}</b>{escape(v)}</div>" for k, v in meta)
+    h = 36 + 26.4 * sum(_n_lines(v, CONTENT_W - 144, 20) for _, v in meta)
+    return h, f"<div class='meta'>{rows}</div>", False
+
+
+def _section_units(sec: dict, f: int, width: float = 0, title: bool = True) -> list[tuple[float, str, bool]]:
+    units: list[tuple[float, str, bool]] = []
+    if sec["tytul"] and title:
+        units.append((50, f"<h2><span class='mark'></span>{escape(sec['tytul'])}</h2>", True))
+    num = 0
+    for it in sec["elementy"]:
+        if it["typ"] == "krok" and not it.get("poziom"):
+            num += 1
+        units.append(_item(it, num, f, width))
+    return units
+
+
+def _screen_units(rec: dict, secs: list[dict], f: int, with_meta: bool) -> list[tuple[float, str, bool]]:
+    units: list[tuple[float, str, bool]] = []
+    if with_meta and (m := _meta_unit(rec)):
+        units.append(m)
+    for sec in secs:
+        units.extend(_section_units(sec, f))
+    return units
+
+
+def _wrap(units: list, f: int) -> str:
+    return f"<div style='font-size:{f}px'>" + "".join(u[1] for u in units) + "</div>"
+
+
+def _fit(rec: dict, secs: list[dict], sizes: list[int], with_meta: bool) -> int | None:
+    for f in sizes:
+        if sum(u[0] for u in _screen_units(rec, secs, f, with_meta)) <= BUDGET_PX:
+            return f
+    return None
+
+
+COL_GAP = 20
+COL_W = (CONTENT_W - COL_GAP) / 2
+TWO_COL_SIZES = [20, 19, 18, 17]
+
+
+def _two_columns(rec: dict, sec: dict, with_meta: bool) -> tuple[int, str] | None:
+    """Jedna sekcja (składniki) w dwóch kolumnach, podział przy nagłówkach H3 gdy się da."""
+    for f in TWO_COL_SIZES:
+        head: list = []
+        if with_meta and (m := _meta_unit(rec)):
+            head.append(m)
         if sec["tytul"]:
-            units.append((50, f"<h2><span class='mark'></span>{escape(sec['tytul'])}</h2>", True))
-        num = 0
-        for it in sec["elementy"]:
-            if it["typ"] == "krok" and not it.get("poziom"):
-                num += 1
-            cost, html = _item_html(it, num)
-            units.append((cost, html, it["typ"] == "h3"))
-    screens = _paginate(units, BUDGET_PX) if units else [["<div class='err'>Pusty przepis.</div>"]]
+            head.append((50, f"<h2><span class='mark'></span>{escape(sec['tytul'])}</h2>", False))
+        body = _section_units(sec, f, COL_W, title=False)
+        # granice grup (nagłówek H3 trzyma się z następnym elementem)
+        cuts = [i for i in range(1, len(body)) if not body[i - 1][2]]
+        h3_cuts = [i for i in cuts if body[i][2]]
+        best = None
+        for pool in (h3_cuts, cuts):
+            for i in pool:
+                left = sum(u[0] for u in body[:i])
+                right = sum(u[0] for u in body[i:])
+                score = max(left, right)
+                if best is None or score < best[0]:
+                    best = (score, i)
+            if best and sum(u[0] for u in head) + best[0] <= BUDGET_PX:
+                break
+        if best is None:
+            return None
+        if sum(u[0] for u in head) + best[0] <= BUDGET_PX:
+            i = best[1]
+            col = lambda us: "".join(u[1] for u in us)
+            html = ("".join(u[1] for u in head) + f"<div style='font-size:{f}px'>"
+                    "<table class='cols'><tr>"
+                    f"<td>{col(body[:i])}</td><td class='gap'></td><td>{col(body[i:])}</td>"
+                    "</tr></table></div>")
+            return f, html
+    return None
+
+
+def recipe_screens(rec: dict) -> list[tuple[str, str]]:
+    """Lista ekranów: (etykieta, html)."""
+    plan: list[dict] = []  # {secs, f, meta}
+    for i, sec in enumerate(rec["sekcje"]):
+        name = sec["tytul"].strip().lower()
+        sizes = SIZES_INGR if name == "składniki" else SIZES_STEPS
+        if plan and name not in OWN_SCREEN:
+            last = plan[-1]
+            if last["f"] is not None and last["html"] is None:
+                lower = [f for f in sizes if last["f"] - 2 <= f <= last["f"]]
+                f = _fit(rec, last["secs"] + [sec], lower, last["meta"])
+                if f is not None:
+                    last["secs"].append(sec)
+                    last["f"] = f
+                    continue
+        meta = not plan
+        entry = {"secs": [sec], "f": None, "meta": meta, "min": sizes[-1],
+                 "label": sec["tytul"] or rec["nazwa"], "html": None}
+        big = [f for f in sizes if f >= 18]
+        entry["f"] = _fit(rec, [sec], big, meta)
+        if entry["f"] is None and name == "składniki":
+            two = _two_columns(rec, sec, meta)
+            if two:
+                entry["f"], entry["html"] = two
+        if entry["f"] is None:
+            entry["f"] = _fit(rec, [sec], [f for f in sizes if f < 18], meta)
+        plan.append(entry)
+    if not plan:
+        u = _meta_unit(rec)
+        return [("", (u[1] if u else "") + "<div class='err'>Pusty przepis.</div>")]
+    screens: list[tuple[str, str]] = []
+    for sc in plan:
+        if sc["html"]:
+            screens.append((sc["label"], sc["html"]))
+            continue
+        if sc["f"] is not None:
+            screens.append((sc["label"], _wrap(_screen_units(rec, sc["secs"], sc["f"], sc["meta"]), sc["f"])))
+            continue
+        f = sc["min"]  # nie mieści się nawet najmniejszą: dzielimy
+        units = _screen_units(rec, sc["secs"], f, sc["meta"])
+        parts = _paginate(units, BUDGET_PX)
+        for k, part in enumerate(parts):
+            label = sc["label"] + (f" {k + 1}/{len(parts)}" if len(parts) > 1 else "")
+            screens.append((label, f"<div style='font-size:{f}px'>" + "".join(part) + "</div>"))
+    return screens
+
+
+DEBUG_JS = ("<script>var m=document.querySelector('.main');"
+            "var h=m.clientHeight;m.style.height='auto';"
+            "document.title='FIT '+m.offsetHeight+'/'+h;m.style.height='';</script>")
+
+
+def recipe_page(rec: dict, screen: int, debug: bool = False) -> str:
+    screens = recipe_screens(rec)
     s = max(0, min(screen, len(screens) - 1))
     href = f"{BASE}/przepisy/{rec['id']}?s="
-    nav = _nav(f"{href}{s - 1}" if s > 0 else None, f"{s + 1} / {len(screens)}",
+    label = screens[s][0] or f"{s + 1} / {len(screens)}"
+    nav = _nav(f"{href}{s - 1}" if s > 0 else None, label,
                f"{href}{s + 1}" if s + 1 < len(screens) else None)
-    return _page(rec["nazwa"], f"<a href='{BASE}/przepisy'>‹ lista</a>", "".join(screens[s]), nav)
+    html = _page(rec["nazwa"], f"<a href='{BASE}/przepisy'>‹ lista</a>", screens[s][1], nav)
+    if debug:
+        html = html.replace("</body>", DEBUG_JS + "</body>")
+    return html
 
 
 def error_page(msg: str) -> str:

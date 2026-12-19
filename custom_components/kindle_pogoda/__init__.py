@@ -195,7 +195,7 @@ class RecipeView(_PageView):
             return _html(pages.error_page(f"Nie udało się pobrać przepisu: {err}"))
         if rec is None:
             return _html(pages.error_page("Nie ma takiego przepisu (albo nie jest „Na Kindle”)."), 404)
-        return _html(pages.recipe_page(rec, _screen(request)))
+        return _html(pages.recipe_page(rec, _screen(request), debug="debug" in request.query))
 
 
 class FontView(_PageView):
